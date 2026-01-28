@@ -32,7 +32,8 @@ services:
       - nextcloud-db
       - nextcloud-redis
     volumes:
-      - ./nextcloud/data:/var/www/html
+      - ./nextcloud/html:/var/www/html # got PHP code and config
+      - ./nextcloud/data:/var/www/html/data # the actual files
       - ./media/music:/var/www/html/data/admin/files/Music # maps to Navidrome
     environment:
       - MYSQL_HOST=nextcloud-db
