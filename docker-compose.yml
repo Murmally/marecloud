@@ -1,0 +1,87 @@
+version: "3.9"
+
+services:
+  # --- NEXTCLOUD STACK ---
+  nextcloud-db:
+    image: mariadb:10.11
+    container_name: nextcloud-db
+    restart: unless-stopped
+    command: --transaction-isolation=READ-COMMITTED --binlog-format=ROW
+    volumes:
+      - ./nextcloud/db:/var/lib/mysql
+    environment:
+      - MYSQL_ROOT_PASSWORD=${DB_ROOT_PASSWORD}
+      - MYSQL_PASSWORD=${DB_PASSWORD}
+      - MYSQL_DATABASE=${DB_NAME}
+      - MYSQL_USER=${DB_USER}
+    networks:
+      - internal-net # isolated
+
+  nextcloud-redis:
+    image: redis:alpine
+    container_name: nextcloud-redis
+    restart: unless-stopped
+    networks:
+      - internal-net # isolated
+
+  nextcloud-app:
+    image: nextcloud:apache
+    container_name: nextcloud-app
+    restart: unless-stopped
+    depends_on:
+      - nextcloud-db
+      - nextcloud-redis
+    volumes:
+      - ./nextcloud/data:/var/www/html
+      - ./media/music:/var/www/html/data/admin/files/Music # maps to Navidrome
+    environment:
+      - MYSQL_HOST=nextcloud-db
+      - MYSQL_PASSWORD=${DB_PASSWORD}
+      - MYSQL_DATABASE=${DB_NAME}
+      - MYSQL_USER=${DB_USER}
+      - REDIS_HOST=nextcloud-redis
+      - TRUSTED_PROXIES=${NC_TRUSTED_PROXIES}
+      - OVERWRITEPROTOCOL=https
+    networks:
+      - traefik-net
+      - internal-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.nextcloud.rule=Host(`${NC_DOMAIN}`)"
+      - "traefik.http.routers.nextcloud.entrypoints=websecure"
+      - "traefik.http.routers.nextcloud.tls.certresolver=letsencrypt"
+      - "traefik.docker.network=traefik-net"
+      # Middlewares: Security + Dav Fixes
+      - "traefik.http.routers.nextcloud.middlewares=global-sec-headers,nextcloud-dav"
+      - "traefik.http.middlewares.nextcloud-dav.replacepathregex.regex=^/.well-known/(card|cal)dav"
+      - "traefik.http.middlewares.nextcloud-dav.replacepathregex.replacement=/remote.php/dav/"
+
+
+  # --- MUSIC STREAMING ---
+  navidrome:
+    image: deluan/navidrome:latest
+    container_name: navidrome
+    restart: unless-stopped
+    environment:
+      ND_SCANSCHEDULE: 1h
+      ND_LOGLEVEL: info
+      ND_SESSIONTIMEOUT: 24h
+#      ND_BASEURL: ""
+    volumes:
+      - ./navidrome/data:/data
+      - ./media/music:/music:ro # Read-only access to Nextcloud's music folder
+    networks:
+      - traefik-net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.navidrome.rule=Host(`${MUSIC_DOMAIN}`)"
+      - "traefik.http.routers.navidrome.entrypoints=websecure"
+      - "traefik.http.routers.navidrome.tls.certresolver=letsencrypt"
+      - "traefik.docker.network=traefik-net"
+      - "traefik.http.routers.navidrome.middlewares=global-sec-headers"
+
+networks:
+  traefik-net:
+    external: true
+  internal-net:
+    external: true
